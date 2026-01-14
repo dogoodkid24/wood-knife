@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Knife Hit Master</title>
+    <style>
+        :root {
+            --bg-color: #0e0e1a;
+            --text-color: #ffffff;
+            --accent-color: #ff3e3e;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Segoe UI', Roboto, sans-serif;
+            overflow: hidden;
+            touch-action: manipulation;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 450px;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background: radial-gradient(circle at center, #1e1e2f 0%, #0c0c14 100%);
+        }
+
+        #game-logo {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 60px;
+            height: 60px;
+            object-fit: cover;
+            border-radius: 12px;
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            cursor: pointer;
+        }
+
+        .ui-layer {
+            position: absolute;
+            top: 40px;
+            width: 85%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        #score-display {
+            font-size: 52px;
+            font-weight: 900;
+            margin: 0;
+            text-shadow: 0 0 20px rgba(255,255,255,0.2);
+        }
+
+        #stage-display {
+            font-size: 14px;
+            letter-spacing: 3px;
+            text-transform: uppercase;
+            color: #888;
+            margin-top: 5px;
+        }
+
+        #knife-counter {
+            position: absolute;
+            bottom: 40px;
+            left: 25px;
+            display: flex;
+            flex-direction: column-reverse;
+            gap: 6px;
+        }
+
+        .knife-icon {
+            width: 10px;
+            height: 28px;
+            background: #fff;
+            border-radius: 2px;
+            box-shadow: 0 0 10px rgba(255,255,255,0.2);
+            transition: all 0.3s ease;
+        }
+
+        .knife-icon.used {
+            background: #333;
+            box-shadow: none;
+            transform: translateX(-15px);
+            opacity: 0.2;
+        }
+
+        #message-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.7);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 20;
+            text-align: center;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <!-- Dein Logo oben rechts -->
+        <img src="Gemini_Generated_Image_vqd2mjvqd2mjvqd2.png" id="game-logo" alt="Game Logo" onerror="this.style.display='none'">
+
+        <div class="ui-layer">
+            <h1 id="score-display">0</h1>
+            <div id="stage-display">STAGE 1</div>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+
+        <div id="knife-counter"></div>
+
+        <div id="message-screen">
+            <h1 style="color: #ff3e3e; font-size: 48px; margin: 0;">VERLOREN</h1>
+            <p id="status-desc" style="font-size: 20px; color: #ccc;"></p>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score-display');
+        const stageEl = document.getElementById('stage-display');
+        const knifeCounterEl = document.getElementById('knife-counter');
+        const messageScreen = document.getElementById('message-screen');
+
+        // Konstanten
+        const WOOD_Y = 240;
+        const WOOD_RADIUS = 90;
+        const KNIFE_HEIGHT = 85;
+        const KNIFE_WIDTH = 14;
+        const START_Y_OFFSET = 100;
+
+        let state = {
+            score: 0,
+            stage: 1,
+            knivesRemaining: 7,
+            knivesUsed: 0,
+            stuckKnives: [],
+            apples: [],
+            particles: [],
+            woodRotation: 0,
+            currentRotationSpeed: 0.03,
+            isFlying: false,
+            flyingKnifeY: 0,
+            idleKnifeY: 0,
+            failedKnife: null,
+            gameOver: false,
+            animationId: null
+        };
+
+        function initLevel(stage) {
+            state.stage = stage;
+            state.knivesRemaining = 6 + Math.floor(stage / 2);
+            state.knivesUsed = 0;
+            state.stuckKnives = [];
+            state.apples = [];
+            state.isFlying = false;
+            state.failedKnife = null;
+            state.gameOver = false;
+            state.idleKnifeY = canvas.height + 100; 
+            state.currentRotationSpeed = 0.025 + (stage * 0.005);
+            if (state.currentRotationSpeed > 0.075) state.currentRotationSpeed = 0.075;
+
+            if (Math.random() > 0.5) {
+                state.apples.push({ angle: Math.random() * Math.PI * 2, active: true });
+            }
+
+            if (stage % 5 === 0) {
+                stageEl.textContent = "BOSS STAGE";
+                for(let i=0; i < 3 + Math.floor(stage/5); i++) {
+                    state.stuckKnives.push({ angle: Math.random() * Math.PI * 2 });
+                }
+            } else {
+                stageEl.textContent = "STAGE " + stage;
+            }
+            
+            updateKnifeUI();
+            messageScreen.style.display = 'none';
+        }
+
+        function restartGame() {
+            state.score = 0;
+            scoreEl.textContent = "0";
+            initLevel(1);
+        }
+
+        function updateKnifeUI() {
+            knifeCounterEl.innerHTML = '';
+            for (let i = 0; i < state.knivesRemaining; i++) {
+                const div = document.createElement('div');
+                div.className = 'knife-icon';
+                if (i < state.knivesUsed) div.classList.add('used');
+                knifeCounterEl.appendChild(div);
+            }
+        }
+
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 10; i++) {
+                state.particles.push({
+                    x, y,
+                    vx: (Math.random() - 0.5) * 8,
+                    vy: (Math.random() - 0.5) * 8,
+                    r: Math.random() * 3 + 1,
+                    color,
+                    life: 1.0
+                });
+            }
+        }
+
+        function drawKnife(x, y, rotation) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(rotation);
+
+            // Klinge
+            ctx.beginPath();
+            ctx.moveTo(0, 0); 
+            ctx.lineTo(KNIFE_WIDTH/2, 18);
+            ctx.lineTo(KNIFE_WIDTH/2, KNIFE_HEIGHT - 20);
+            ctx.lineTo(-KNIFE_WIDTH/2, KNIFE_HEIGHT - 20);
+            ctx.lineTo(-KNIFE_WIDTH/2, 18);
+            ctx.closePath();
+            ctx.fillStyle = '#f0f0f0';
+            ctx.fill();
+
+            // Griff
+            ctx.fillStyle = '#d32f2f';
+            ctx.beginPath();
+            ctx.roundRect(-KNIFE_WIDTH/2 - 2, KNIFE_HEIGHT - 20, KNIFE_WIDTH + 4, 25, 4);
+            ctx.fill();
+
+            // Parierstange
+            ctx.fillStyle = '#222';
+            ctx.fillRect(-KNIFE_WIDTH, KNIFE_HEIGHT - 22, KNIFE_WIDTH * 2, 6);
+
+            ctx.restore();
+        }
+
+        function drawWood() {
+            ctx.save();
+            ctx.translate(canvas.width / 2, WOOD_Y);
+            ctx.rotate(state.woodRotation);
+
+            // Stamm
+            ctx.beginPath();
+            ctx.arc(0, 0, WOOD_RADIUS, 0, Math.PI * 2);
+            ctx.fillStyle = '#5d4037';
+            ctx.fill();
+            ctx.strokeStyle = '#3e2723';
+            ctx.lineWidth = 10;
+            ctx.stroke();
+
+            // Textur
+            ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+            ctx.lineWidth = 3;
+            for (let r = WOOD_RADIUS - 20; r > 10; r -= 25) {
+                ctx.beginPath();
+                ctx.arc(0, 0, r, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+
+            // Äpfel
+            state.apples.forEach(apple => {
+                if (apple.active) {
+                    ctx.save();
+                    ctx.rotate(apple.angle);
+                    ctx.translate(0, WOOD_RADIUS + 12);
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+                    ctx.fillStyle = '#8bc34a';
+                    ctx.fill();
+                    ctx.restore();
+                }
+            });
+
+            // Gesteckte Messer
+            state.stuckKnives.forEach(k => {
+                ctx.save();
+                ctx.rotate(k.angle);
+                drawKnife(0, WOOD_RADIUS - 5, Math.PI);
+                ctx.restore();
+            });
+
+            ctx.restore();
+        }
+
+        function update() {
+            if (state.gameOver && !state.failedKnife) return;
+
+            let speed = state.currentRotationSpeed;
+            if (state.stage >= 3) {
+                speed *= (1 + 0.9 * Math.sin(Date.now() / 500));
+            }
+            state.woodRotation += speed;
+
+            const targetY = canvas.height - START_Y_OFFSET;
+            if (!state.isFlying && state.idleKnifeY > targetY) {
+                state.idleKnifeY -= (state.idleKnifeY - targetY) * 0.2;
+            }
+
+            if (state.isFlying) {
+                state.flyingKnifeY -= 55; 
+                if (state.flyingKnifeY <= WOOD_Y + WOOD_RADIUS) {
+                    checkCollision();
+                }
+            }
+
+            for(let i = state.particles.length - 1; i >= 0; i--) {
+                let p = state.particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.3;
+                p.life -= 0.03;
+                if (p.life <= 0) state.particles.splice(i, 1);
+            }
+
+            if (state.failedKnife) {
+                state.failedKnife.x += state.failedKnife.vx;
+                state.failedKnife.y += state.failedKnife.vy;
+                state.failedKnife.vy += 1.0;
+                state.failedKnife.rot += 0.25;
+                if (state.failedKnife.y > canvas.height + 100) {
+                    state.failedKnife = null;
+                    setTimeout(restartGame, 500);
+                }
+            }
+
+            draw();
+            state.animationId = requestAnimationFrame(update);
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawWood();
+
+            state.particles.forEach(p => {
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            ctx.globalAlpha = 1.0;
+
+            if (!state.gameOver) {
+                if (state.isFlying) {
+                    drawKnife(canvas.width / 2, state.flyingKnifeY, Math.PI);
+                } else if (state.knivesUsed < state.knivesRemaining) {
+                    drawKnife(canvas.width / 2, state.idleKnifeY, Math.PI);
+                }
+            }
+
+            if (state.failedKnife) {
+                drawKnife(state.failedKnife.x, state.failedKnife.y, state.failedKnife.rot);
+            }
+        }
+
+        function checkCollision() {
+            state.isFlying = false;
+            let hitAngle = (Math.PI / 2) - state.woodRotation;
+            hitAngle = hitAngle % (Math.PI * 2);
+            if (hitAngle < 0) hitAngle += Math.PI * 2;
+
+            state.apples.forEach(apple => {
+                if (apple.active) {
+                    let d = Math.abs(apple.angle - hitAngle);
+                    if (d > Math.PI) d = Math.PI * 2 - d;
+                    if (d < 0.25) {
+                        apple.active = false;
+                        state.score += 25;
+                        scoreEl.textContent = state.score;
+                        createParticles(canvas.width/2, WOOD_Y + WOOD_RADIUS, '#8bc34a');
+                    }
+                }
+            });
+
+            const MIN_DIST = 0.23;
+            for (let k of state.stuckKnives) {
+                let d = Math.abs(k.angle - hitAngle);
+                if (d > Math.PI) d = Math.PI * 2 - d;
+                if (d < MIN_DIST) {
+                    state.gameOver = true;
+                    messageScreen.style.display = 'flex';
+                    document.getElementById('status-desc').textContent = `Score: ${state.score}`;
+                    state.failedKnife = {
+                        x: canvas.width / 2,
+                        y: state.flyingKnifeY,
+                        vx: (Math.random() - 0.5) * 12,
+                        vy: 6,
+                        rot: Math.PI
+                    };
+                    return;
+                }
+            }
+
+            state.stuckKnives.push({ angle: hitAngle });
+            state.knivesUsed++;
+            state.score += 1;
+            scoreEl.textContent = state.score;
+            createParticles(canvas.width/2, WOOD_Y + WOOD_RADIUS, '#d7ccc8');
+            updateKnifeUI();
+
+            if (state.knivesUsed >= state.knivesRemaining) {
+                setTimeout(nextLevel, 400);
+            } else {
+                state.idleKnifeY = canvas.height + 50; 
+            }
+        }
+
+        function nextLevel() {
+            initLevel(state.stage + 1);
+        }
+
+        function handleInput(e) {
+            if (e) e.preventDefault();
+            if (state.gameOver || state.isFlying || state.knivesUsed >= state.knivesRemaining) return;
+            state.flyingKnifeY = state.idleKnifeY;
+            state.isFlying = true;
+        }
+
+        function resize() {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = canvas.parentElement.clientHeight;
+        }
+
+        window.addEventListener('resize', resize);
+        canvas.addEventListener('mousedown', handleInput);
+        canvas.addEventListener('touchstart', handleInput, { passive: false });
+
+        resize();
+        initLevel(1);
+        update();
+    </script>
+</body>
+</html>
